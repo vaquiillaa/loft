@@ -780,7 +780,8 @@ unsafe fn measure_width(
     max_w: f32,
     max_h: f32,
 ) -> Result<f32> {
-    Ok(make_layout(dw, fmt, text, max_w, max_h)?.1)
+    // A box of exactly the measured width can round down and cut the last letters.
+    Ok((make_layout(dw, fmt, text, max_w, max_h)?.1.ceil() + 1.0).min(max_w))
 }
 
 unsafe fn upload_bgra(
