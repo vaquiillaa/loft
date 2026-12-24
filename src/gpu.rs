@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use std::ffi::CStr;
 use windows::core::{s, BOOL, Error, Interface, PCSTR, PCWSTR, Result};
-use windows::Win32::Foundation::{E_FAIL, GENERIC_READ, HMODULE, HWND};
+use windows::Win32::Foundation::{E_FAIL, GENERIC_READ, HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::{
     ID3DBlob, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -28,7 +28,8 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY,
+    DXGI_MODE_ROTATION_UNSPECIFIED, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory2, IDXGIOutput1,
@@ -119,11 +120,11 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Creates the D3D11 renderer. If `hwnd` is None, renders offscreen (using `offscreen_size` or primary monitor size).
-    pub fn new(hwnd: Option<HWND>, offscreen_size: Option<(u32, u32)>) -> Result<Self> {
+    /// Creates the D3D11 renderer. If `hwnd` is None, renders offscreen (using `offscreen_size` or the size of the monitor at `screen`).
+    pub fn new(hwnd: Option<HWND>, screen: RECT, offscreen_size: Option<(u32, u32)>) -> Result<Self> {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-            let (adapter, output1, mut w, mut h) = find_primary_output(&factory)?;
+            let (adapter, output1, mut w, mut h) = find_output(&factory, screen)?;
             if let Some((ow, oh)) = offscreen_size {
                 w = ow;
                 h = oh;
@@ -367,7 +368,9 @@ impl Gpu {
     pub fn capture_frozen_desktop(&mut self) {
         self.has_frozen = false;
         unsafe {
-            if self.dup.is_none() {
+            // A turned monitor is duplicated lying down: better no picture than a sideways one.
+            let upright = self.output1.GetDesc().is_ok_and(|d| matches!(d.Rotation, DXGI_MODE_ROTATION_IDENTITY | DXGI_MODE_ROTATION_UNSPECIFIED));
+            if self.dup.is_none() && upright {
                 self.dup = self.output1.DuplicateOutput(&self.device).ok();
             }
             let Some(dup) = self.dup.as_ref() else {
@@ -754,8 +757,9 @@ fn decode_wallpaper_wic(path: &str) -> Result<(u32, u32, Vec<u8>)> {
     }
 }
 
-unsafe fn find_primary_output(
+unsafe fn find_output(
     factory: &IDXGIFactory2,
+    screen: RECT,
 ) -> Result<(IDXGIAdapter1, IDXGIOutput1, u32, u32)> {
     let mut ai = 0;
     loop {
@@ -773,7 +777,7 @@ unsafe fn find_primary_output(
             };
             let desc = output.GetDesc()?;
             let rc = desc.DesktopCoordinates;
-            if rc.left == 0 && rc.top == 0 {
+            if rc == screen {
                 let w = (rc.right - rc.left) as u32;
                 let h = (rc.bottom - rc.top) as u32;
                 return Ok((adapter, output.cast()?, w, h));
@@ -782,7 +786,7 @@ unsafe fn find_primary_output(
         }
         ai += 1;
     }
-    Err(Error::new(E_FAIL, "Primary monitor output not found"))
+    Err(Error::new(E_FAIL, "Monitor output not found"))
 }
 
 unsafe fn make_tex(

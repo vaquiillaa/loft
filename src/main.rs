@@ -14,8 +14,9 @@ use std::process::{Child, Command};
 use windows::core::{w, Error, PCWSTR, Result};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, E_FAIL, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND,
-    LPARAM, LRESULT, POINT, WPARAM,
+    LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Registry::{
@@ -38,11 +39,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetSystemMetrics, LoadCursorW, LoadIconW, MessageBoxW, PeekMessageW, PostMessageW,
+    LoadCursorW, LoadIconW, MessageBoxW, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowDisplayAffinity, ShowWindow, TrackPopupMenuEx,
     TranslateMessage, HICON, HWND_BROADCAST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MB_ICONERROR,
-    MB_OK, MF_CHECKED, MF_STRING, MF_UNCHECKED, AllowSetForegroundWindow, KillTimer, SetTimer, WM_TIMER, MSG, PM_REMOVE, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN,
+    MB_OK, MF_CHECKED, MF_STRING, MF_UNCHECKED, AllowSetForegroundWindow, KillTimer, SetTimer, WM_TIMER, MSG, PM_REMOVE, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN,
     TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE,
     SC_KEYMENU, WM_ACTIVATE, WM_APP, WM_SYSCOMMAND, WM_CHAR, WM_CLOSE, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NULL, WM_QUIT, WM_RBUTTONUP,
@@ -247,8 +248,6 @@ impl OverlayWindow {
             };
             RegisterClassExW(&wc);
 
-            let w = GetSystemMetrics(SM_CXSCREEN);
-            let h = GetSystemMetrics(SM_CYSCREEN);
             let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED;
             let hwnd = CreateWindowExW(
                 ex,
@@ -257,8 +256,8 @@ impl OverlayWindow {
                 WS_POPUP,
                 0,
                 0,
-                w,
-                h,
+                0,
+                0,
                 None,
                 None,
                 Some(hinst),
@@ -268,6 +267,12 @@ impl OverlayWindow {
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 254, LWA_ALPHA)?;
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)?;
             Ok(Self { hwnd })
+        }
+    }
+
+    fn cover(&self, r: RECT) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 
@@ -1061,18 +1066,19 @@ fn build_live_cards(
 }
 
 struct RenderStack {
+    screen: RECT,
     gpu: Gpu,
     ui: Ui,
     capturer: Capturer,
 }
 
 impl RenderStack {
-    fn new(hwnd: HWND) -> Result<Self> {
-        let mut gpu = Gpu::new(Some(hwnd), None)?;
+    fn new(hwnd: HWND, screen: RECT) -> Result<Self> {
+        let mut gpu = Gpu::new(Some(hwnd), screen, None)?;
         gpu.refresh_wallpaper();
         let ui = Ui::new(gpu.device(), gpu.ui_texture(), gpu.size())?;
         let capturer = Capturer::new(gpu.device(), gpu.context())?;
-        Ok(Self { gpu, ui, capturer })
+        Ok(Self { screen, gpu, ui, capturer })
     }
 }
 
@@ -1210,7 +1216,7 @@ fn open_ui(ui: &mut Option<Child>, open_msg: u32) -> Result<()> {
 fn run_ui() -> Result<()> {
     let mut catalog = AppCatalog::start_background();
     let overlay = OverlayWindow::create()?;
-    let mut stack: Option<RenderStack> = Some(RenderStack::new(overlay.hwnd)?);
+    let mut stack: Option<RenderStack> = Some(RenderStack::new(overlay.hwnd, screen_under_mouse())?);
 
     let mut want_open = true;
     let mut quit = false;
@@ -1219,8 +1225,14 @@ fn run_ui() -> Result<()> {
         if want_open {
             want_open = false;
 
+            // Loft opens where the mouse is. Another monitor, or a new size, needs everything made again.
+            let screen = screen_under_mouse();
+            if stack.as_ref().is_some_and(|s| s.screen != screen) {
+                stack = None;
+            }
+            overlay.cover(screen);
             if stack.is_none() {
-                match RenderStack::new(overlay.hwnd) {
+                match RenderStack::new(overlay.hwnd, screen) {
                     Ok(s) => stack = Some(s),
                     Err(_) => {
                         overlay.hide();
@@ -1236,12 +1248,13 @@ fn run_ui() -> Result<()> {
             let res = st.gpu.size();
 
             st.gpu.refresh_wallpaper();
-            let wins = windows_list::enumerate(res, MAX_WINDOWS);
+            let origin = [screen.left as f32, screen.top as f32];
+            let wins = windows_list::enumerate(origin, res, MAX_WINDOWS);
             st.ui.clear_card_icons();
             let signal = ThumbnailSignal::show();
             let (cards, started, cap_start) = build_live_cards(wins, res, &st.capturer, &mut st.gpu);
 
-            let mut session = Session::new(res, prev_fg, cards, cursor_pos(), true);
+            let mut session = Session::new(res, prev_fg, cards, cursor_pos(origin), true);
             session.started = Some(started);
 
             // Render initial t=0 frame before showing overlay.
@@ -1353,7 +1366,7 @@ fn run_demo(dir: &str) -> Result<()> {
     const H: u32 = 1200;
     const DT: f32 = 1.0 / 60.0;
 
-    let mut gpu = Gpu::new(None, Some((W, H)))?;
+    let mut gpu = Gpu::new(None, screen_under_mouse(), Some((W, H)))?;
     let res = gpu.size();
     let mut ui = Ui::new(gpu.device(), gpu.ui_texture(), res)?;
 
@@ -1679,7 +1692,9 @@ fn run_demo(dir: &str) -> Result<()> {
 fn run_live(dir: &str) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
 
-    let mut gpu = Gpu::new(None, None)?;
+    let screen = screen_under_mouse();
+    let origin = [screen.left as f32, screen.top as f32];
+    let mut gpu = Gpu::new(None, screen, None)?;
     gpu.refresh_wallpaper();
     let res = gpu.size();
     let mut ui = Ui::new(gpu.device(), gpu.ui_texture(), res)?;
@@ -1688,10 +1703,10 @@ fn run_live(dir: &str) -> Result<()> {
     let _signal = ThumbnailSignal::show();
     // Second opening onwards is what people feel: time one warm round first.
     let warm = Instant::now();
-    drop(build_live_cards(windows_list::enumerate(res, MAX_WINDOWS), res, &capturer, &mut gpu));
+    drop(build_live_cards(windows_list::enumerate(origin, res, MAX_WINDOWS), res, &capturer, &mut gpu));
     let first_ms = warm.elapsed().as_millis();
     let warm = Instant::now();
-    let wins = windows_list::enumerate(res, MAX_WINDOWS);
+    let wins = windows_list::enumerate(origin, res, MAX_WINDOWS);
     let list_ms = warm.elapsed().as_millis();
     let (cards, started, cap_start) = build_live_cards(wins, res, &capturer, &mut gpu);
     let warm_ms = warm.elapsed().as_millis();
@@ -2000,11 +2015,22 @@ fn pump_messages_nonblocking() -> bool {
     true
 }
 
-fn cursor_pos() -> [f32; 2] {
+/// The whole monitor that the mouse is on.
+fn screen_under_mouse() -> RECT {
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut info);
+        info.rcMonitor
+    }
+}
+
+fn cursor_pos(origin: [f32; 2]) -> [f32; 2] {
     unsafe {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_ok() {
-            [pt.x as f32, pt.y as f32]
+            [pt.x as f32 - origin[0], pt.y as f32 - origin[1]]
         } else {
             [0.0, 0.0]
         }

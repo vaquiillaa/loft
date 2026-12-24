@@ -13,6 +13,7 @@ Press **Alt+Q** and every open window floats up in 3D, live. Type to find one, p
 ## Why it is nice to use
 
 - **Live previews.** Videos keep playing. Minimised windows show their last picture, not just an icon.
+- **Several monitors.** Loft opens on the one your mouse is on and brings the windows of all of them.
 - **Small when idle.** About 2.6 MB of private memory while hidden. The graphics run in a second process that leaves 10 seconds after you close Loft.
 - **Private.** Loft never writes your screen to disk and never uses the network. Windows are only captured while Loft is open.
 
@@ -47,7 +48,7 @@ cargo build --release
 
 ## Status
 
-Early version. Built and tested on one Windows 11 laptop with a single screen. Loft only shows windows on the primary monitor for now. If something breaks on your PC, please open an issue with your Windows version and graphics card.
+Early version. Built and tested on one Windows 11 laptop, alone and with a second monitor of another size and scale. If something breaks on your PC, please open an issue with your Windows version and graphics card.
 
 ## How it works
 

@@ -4,14 +4,12 @@ use std::path::Path;
 
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, MonitorFromPoint,
-    MonitorFromWindow, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_FLAGS_AND_ATTRIBUTES,
@@ -46,19 +44,19 @@ pub struct WindowInfo {
 
 struct EnumCtx {
     own_pid: u32,
-    primary_mon: HMONITOR,
+    origin: [f32; 2],
     screen: [f32; 2],
     max_count: usize,
     out: Vec<WindowInfo>,
 }
 
-/// Enumerates Alt-Tab windows on the primary monitor's virtual desktop in z-order (front to back).
-pub fn enumerate(screen: [f32; 2], max_count: usize) -> Vec<WindowInfo> {
+/// Enumerates the Alt-Tab windows of every monitor in z-order (front to back). Their places are
+/// relative to the monitor at `origin`, so those on another one lie beyond the edges of `screen`.
+pub fn enumerate(origin: [f32; 2], screen: [f32; 2], max_count: usize) -> Vec<WindowInfo> {
     unsafe {
-        let primary_mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut ctx = EnumCtx {
             own_pid: GetCurrentProcessId(),
-            primary_mon,
+            origin,
             screen,
             max_count,
             out: Vec::with_capacity(max_count.min(24)),
@@ -188,13 +186,6 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let minimized = IsIconic(hwnd).as_bool();
     let maximized = IsZoomed(hwnd).as_bool();
 
-    if !minimized && !ctx.primary_mon.0.is_null() {
-        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if !mon.0.is_null() && mon != ctx.primary_mon {
-            return BOOL(1);
-        }
-    }
-
     let rect = if minimized {
         let mut wp = WINDOWPLACEMENT {
             length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
@@ -225,7 +216,8 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if rc.right - rc.left < 8 || rc.bottom - rc.top < 8 {
             return BOOL(1);
         }
-        [rc.left as f32, rc.top as f32, rc.right as f32, rc.bottom as f32]
+        let [x, y] = ctx.origin;
+        [rc.left as f32 - x, rc.top as f32 - y, rc.right as f32 - x, rc.bottom as f32 - y]
     };
 
     let exe_path = process_exe_path(pid);
