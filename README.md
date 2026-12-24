@@ -57,3 +57,5 @@ Rust and Direct3D 11, with no engine or UI framework. Windows.Graphics.Capture s
 ## License
 
 [MIT](LICENSE)
+
+Set in a small cut of Familjen Grotesk, carried inside the app under the [SIL Open Font License](fonts/OFL.txt).

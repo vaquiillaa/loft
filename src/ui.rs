@@ -141,7 +141,7 @@ impl Ui {
 
             let fmt_search = make_format(
                 &dw,
-                w!("Segoe UI Variable Text"),
+                w!("Loft Own"),
                 DWRITE_FONT_WEIGHT_NORMAL,
                 22.0 * u,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -165,7 +165,7 @@ impl Ui {
             )?;
             let fmt_title = make_format(
                 &dw,
-                w!("Segoe UI Variable Text"),
+                w!("Loft Own"),
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 16.0 * u,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -173,7 +173,7 @@ impl Ui {
             )?;
             let fmt_app = make_format(
                 &dw,
-                w!("Segoe UI Variable Text"),
+                w!("Loft Own"),
                 DWRITE_FONT_WEIGHT_MEDIUM,
                 17.0 * u,
                 DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -181,7 +181,7 @@ impl Ui {
             )?;
             let fmt_empty = make_format(
                 &dw,
-                w!("Segoe UI Variable Display"),
+                w!("Loft Own"),
                 DWRITE_FONT_WEIGHT_NORMAL,
                 26.0 * u,
                 DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -719,9 +719,11 @@ unsafe fn make_format(
     align: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
     ellipsis: bool,
 ) -> Result<IDWriteTextFormat> {
+    // The icons are the ones of Windows.
+    let own = if family.to_string().is_ok_and(|f| f.starts_with("Segoe")) { None } else { crate::font::own(dw) };
     let fmt = dw.CreateTextFormat(
         family,
-        None,
+        own.as_ref(),
         weight,
         DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL,

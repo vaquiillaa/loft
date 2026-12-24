@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod font;
 mod apps;
 mod capture;
 mod gpu;
